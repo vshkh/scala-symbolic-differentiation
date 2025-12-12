@@ -11,7 +11,7 @@ case class Neg(e: Expr) extends Expr
 // First, we need to handle parsing, which is done in two parts:
 // (1) Tokenizing to chunk the units into tokens.
 // (2) Take the tokens and build a tree adhering to PEMDAS, order of operations.
-object PolyParser {
+object PolynomialParser {
 
   // Tokens
   private sealed trait Token
@@ -26,7 +26,7 @@ object PolyParser {
   private case object RParenTok extends Token
   private case object EOFTok extends Token
 
-  // Public entry point
+  // Parser function constructed from helpers to perform tokenization, parsing instance, parsing operation, and return AST:
   def parse(input: String): Expr = {
     val tokens = tokenize(input)
     val parser = new Parser(tokens)
@@ -37,7 +37,9 @@ object PolyParser {
 
   // Tokenizer (working under the assumption that it's single-letter variables)
   private def tokenize(s: String): Vector[Token] = {
+    // Mutable buffer for the sake of storing tokens, resizable array just like ArrayList
     val buf = scala.collection.mutable.ArrayBuffer.empty[Token]
+    // Iterative across the string:
     var i = 0
 
     def isDigit(c: Char) = c.isDigit
@@ -48,33 +50,36 @@ object PolyParser {
       val c = s.charAt(i)
       if (isSpace(c)) {
         i += 1
-      } else c match {
-        case '+' => buf += PlusTok; i += 1
-        case '-' => buf += MinusTok; i += 1
-        case '*' => buf += TimesTok; i += 1
-        case '/' => buf += DivTok; i += 1
-        case '^' => buf += PowTok; i += 1
-        case '(' => buf += LParenTok; i += 1
-        case ')' => buf += RParenTok; i += 1
+      } else
+        // Match statement: unlike the C-switch, doesn't check for constant equalities.
+        // Instead, evaluates expressions, allows guards, no fallthrough, adv. pattern matching.
+        c match {
+          case '+' => buf += PlusTok; i += 1
+          case '-' => buf += MinusTok; i += 1
+          case '*' => buf += TimesTok; i += 1
+          case '/' => buf += DivTok; i += 1
+          case '^' => buf += PowTok; i += 1
+          case '(' => buf += LParenTok; i += 1
+          case ')' => buf += RParenTok; i += 1
+          // Integer literal, handling constants
+          case _ if isDigit(c) =>
+            var j = i
+            while (j < s.length && isDigit(s.charAt(j))) j += 1
+            val num = BigInt(s.substring(i, j))
+            buf += NumberTok(num)
+            i = j
 
-        // Integer literal
-        case _ if isDigit(c) =>
-          var j = i
-          while (j < s.length && isDigit(s.charAt(j))) j += 1
-          val num = BigInt(s.substring(i, j))
-          buf += NumberTok(num)
-          i = j
-
-        // Single letter variable
-        case _ if isLetter(c) =>
-          buf += IdentTok(c.toString)
-          i += 1
-
-        case _ =>
-          sys.error(s"Unexpected character '$c' in input")
-      }
+          // Single letter variable, handling variables
+          case _ if isLetter(c) =>
+            buf += IdentTok(c.toString)
+            i += 1
+          // Error handling (if picks up anything unidentified):
+          case _ =>
+            sys.error(s"Unexpected character '$c' in input")
+        }
     }
 
+    // Denote completion of the buffer using the EOF token and
     buf += EOFTok
     buf.toVector
   }
@@ -91,11 +96,13 @@ object PolyParser {
       t
     }
 
+    // Ensures that there exists an EOF after parsing to prevent hanging tokens:
     def expectEOF(): Unit = current match {
       case EOFTok => ()
-      case _ => sys.error("Unexpected extra input at end")
+      case _      => sys.error("Unexpected extra input at end")
     }
 
+    // Enforces '+' and '-' are of the lowest precedence, splits terms bet. left and right:
     def parseExpr(): Expr = {
       var left = parseTerm()
       var done = false
@@ -116,6 +123,7 @@ object PolyParser {
       left
     }
 
+    // Handles next lowest precedence after 'AS', which is 'MD'
     private def parseTerm(): Expr = {
       var left = parsePower()
       var done = false
@@ -136,18 +144,20 @@ object PolyParser {
       left
     }
 
+    // Handles exponentiation/powers
     private def parsePower(): Expr = {
       val base = parseUnary()
       current match {
         case PowTok =>
           consume()
-          val exp = parsePower()   // right associative
+          val exp = parsePower() // right associative
           Pow(base, exp)
         case _ =>
           base
       }
     }
 
+    // Handles negative numbers, unary subtraction (not between two terms but expressing a term as negative):
     private def parseUnary(): Expr = {
       current match {
         case MinusTok =>
@@ -158,6 +168,7 @@ object PolyParser {
       }
     }
 
+    // Base case of parsing, handles parenthesis and constructs:
     private def parsePrimary(): Expr = {
       current match {
         case NumberTok(n) =>
